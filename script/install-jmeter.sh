@@ -40,10 +40,41 @@ JAVA_VERSION_FILE="${JAVA_VERSION//+/_}"
 JAVA_TGZ="OpenJDK21U-jre_${JAVA_ARCH}_${JAVA_OS}_hotspot_${JAVA_VERSION_FILE}.tar.gz"
 JAVA_URL="${JAVA_URL:-https://github.com/adoptium/temurin21-binaries/releases/download/jdk-${JAVA_VERSION_URL}/${JAVA_TGZ}}"
 
-# Ensure wget or curl is available. Minimal stock AMIs may need a one-shot apt for wget.
-if ! command -v wget >/dev/null 2>&1; then
-  sudo apt-get install -y wget 2>/dev/null || true
+# Install a package only when its command is missing, with whatever package manager the OS has.
+# Minimal images (Ubuntu Minimal among them) leave out tools a stock image carries, and an apt
+# image of that kind may also have no package lists yet, so apt is retried once after an update.
+ensure_command() {
+  local cmd=$1 pkg=${2:-$1}
+  if command -v "$cmd" >/dev/null 2>&1; then
+    echo "[CM-ANT] $cmd is already installed."
+    return 0
+  fi
+  echo "[CM-ANT] Installing $pkg..."
+  if command -v apt-get >/dev/null 2>&1; then
+    sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y "$pkg" >/dev/null 2>&1 ||
+      { sudo apt-get update -y >/dev/null 2>&1 &&
+        sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y "$pkg" >/dev/null 2>&1; }
+  elif command -v dnf >/dev/null 2>&1; then
+    sudo dnf install -y "$pkg" >/dev/null 2>&1
+  elif command -v yum >/dev/null 2>&1; then
+    sudo yum install -y "$pkg" >/dev/null 2>&1
+  elif command -v zypper >/dev/null 2>&1; then
+    sudo zypper --non-interactive install "$pkg" >/dev/null 2>&1
+  elif command -v apk >/dev/null 2>&1; then
+    sudo apk add --no-cache "$pkg" >/dev/null 2>&1
+  fi
+  command -v "$cmd" >/dev/null 2>&1
+}
+
+# rsync carries the results back: cm-ant pulls them from this machine with rsync, which has to
+# exist on both ends. Without it the test runs and only the result collection fails.
+if ! ensure_command rsync; then
+  echo "[CM-ANT][ERROR] rsync is not available and could not be installed" >&2
+  exit 1
 fi
+
+# wget or curl downloads Java and JMeter below.
+ensure_command wget || true
 if ! command -v wget >/dev/null 2>&1 && ! command -v curl >/dev/null 2>&1; then
   echo "[CM-ANT][ERROR] Neither wget nor curl is available" >&2
   exit 1
