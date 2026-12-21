@@ -121,8 +121,8 @@ If you encounter image-related errors:
 - Container: Docker 25.0.0
 
 ### Subsystem Dependency
-- CB-Spider : v0.12.35
-- CB-Tumblebug : v0.12.25
+- CB-Spider : v0.14.1
+- CB-Tumblebug : v0.14.1
 
 ---
 
@@ -138,16 +138,21 @@ git clone https://github.com/cloud-barista/cm-ant.git
 
 ```bash
 cd cm-ant
+cp .env.example .env
 docker compose up -d
 
-⠧ Network cm-ant_cm-ant-net         Created        31.7s 
-⠧ Network cm-ant_cb-tumblebug-net   Created        31.7s 
-⠦ Network cm-ant_cb-spider-net      Created        31.6s 
-✔ Container cm-ant-ant-postgres-1   Healthy        31.1s 
-✔ Container cb-tumblebug-etcd       Started        1.2s 
-✔ Container cb-spider               Started        1.3s 
-✔ Container cb-tumblebug            Started        2.0s 
-✔ Container cm-ant                  Started        31.4s 
+✔ Network cm-ant_cm-ant-net           Created
+✔ Network cm-ant_cb-tumblebug-net     Created
+✔ Network cm-ant_cb-spider-net        Created
+✔ Container cb-spider-postgres        Healthy
+✔ Container cb-tumblebug-postgres     Healthy
+✔ Container cb-tumblebug-etcd         Started
+✔ Container openbao                   Healthy
+✔ Container ant-postgres              Healthy
+✔ Container cb-spider                 Started
+✔ Container mc-terrarium              Healthy
+✔ Container cb-tumblebug              Started
+✔ Container cm-ant                    Started
 ```
 
 > CM-ANT will not finish starting until CB-Tumblebug is initialized. For local

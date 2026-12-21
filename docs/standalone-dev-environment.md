@@ -51,6 +51,7 @@ curl -s http://localhost:8880/ant/readyz     # {"ready":true,...}
 | cb-tumblebug | Multi-cloud infrastructure management — CM-ANT's core dependency |
 | cb-tumblebug-etcd / cb-tumblebug-postgres | CB-Tumblebug metadata stores |
 | cb-spider | CSP connectivity (authentication enforced) |
+| cb-spider-postgres | CB-Spider metadata store (PostgreSQL) |
 | mc-terrarium | Required dependency of CB-Tumblebug |
 | openbao (dev-mode) | Secret backend (auto init/unseal) |
 
