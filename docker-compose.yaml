@@ -55,7 +55,7 @@ services:
     restart: unless-stopped
 
   cb-tumblebug:
-    image: cloudbaristaorg/cb-tumblebug:0.12.25
+    image: cloudbaristaorg/cb-tumblebug:0.14.1
     container_name: cb-tumblebug
     pull_policy: always
     platform: linux/amd64
@@ -87,15 +87,15 @@ services:
       - TB_POSTGRES_DATABASE=tumblebug
       - TB_POSTGRES_USER=tumblebug
       - TB_POSTGRES_PASSWORD=tumblebug
-      # cb-tumblebug 0.12.x 강제 인증 (cm-mayfly default-env와 정합 — 평문 default)
+      # cb-tumblebug REST API authentication (plain-text defaults, same as the cm-mayfly lineup)
       - TB_AUTH_ENABLED=true
       - TB_API_USERNAME=${TB_API_USERNAME:?Please set TB_API_USERNAME}
       - TB_API_PASSWORD=${TB_API_PASSWORD:?Please set TB_API_PASSWORD}
-      # mc-terrarium 연동 (cb-tumblebug 0.12.3+)
+      # mc-terrarium integration
       - TB_TERRARIUM_REST_URL=http://mc-terrarium:8055/terrarium
       - TB_TERRARIUM_API_USERNAME=${TERRARIUM_API_USERNAME:?Please set TERRARIUM_API_USERNAME}
       - TB_TERRARIUM_API_PASSWORD=${TERRARIUM_API_PASSWORD:?Please set TERRARIUM_API_PASSWORD}
-      # OpenBao 시크릿 백엔드 (dev mode, 비어 있으면 통합 비활성)
+      # OpenBao secret backend (dev mode; integration is disabled when empty)
       - VAULT_ADDR=http://openbao:8200
       - VAULT_TOKEN=${VAULT_TOKEN:-}
       # - TB_ETCD_AUTH_ENABLED=false
@@ -194,7 +194,7 @@ services:
     restart: unless-stopped
 
   cb-spider:
-    image: cloudbaristaorg/cb-spider:0.12.35
+    image: cloudbaristaorg/cb-spider:0.14.1
     pull_policy: always
     container_name: cb-spider
     platform: linux/amd64
@@ -203,18 +203,27 @@ services:
       - cb-spider-net
     ports:
       - 1024:1024
+    depends_on:
+      cb-spider-postgres:
+        condition: service_healthy
     volumes:
-      - ./container-volume/cb-spider/meta_db/:/root/go/src/github.com/cloud-barista/cb-spider/meta_db/
       - ./container-volume/cb-spider/log/:/root/go/src/github.com/cloud-barista/cb-spider/log/
     environment:
       - PLUGIN_SW=OFF
       - SERVER_ADDRESS=0.0.0.0:1024
-      # cb-spider 0.12.6+ 강제 인증 (비어 있으면 log.Fatal로 즉시 종료)
+      # cb-spider enforces authentication and exits on startup when these are empty
       - SPIDER_USERNAME=${SPIDER_USERNAME:?Please set SPIDER_USERNAME}
       - SPIDER_PASSWORD=${SPIDER_PASSWORD:?Please set SPIDER_PASSWORD}
+      # cb-spider keeps its metadata in PostgreSQL (cb-spider-postgres below),
+      # which replaced the SQLite meta_db directory as of cb-spider 0.12.42
+      - SPIDER_METADB_ENDPOINT=cb-spider-postgres:5432
+      - SPIDER_METADB_USER=${SPIDER_DB_USER:?Please set SPIDER_DB_USER}
+      - SPIDER_METADB_PASSWORD=${SPIDER_DB_PASSWORD:?Please set SPIDER_DB_PASSWORD}
+      - SPIDER_METADB_DATABASE=${SPIDER_DB_NAME:?Please set SPIDER_DB_NAME}
       - SPIDER_LOG_LEVEL=error
       - SPIDER_HISCALL_LOG_LEVEL=error
       - ID_TRANSFORM_MODE=OFF
+      - ADMINWEB=OFF
     healthcheck:
       test: [ "CMD", "curl", "-f", "http://localhost:1024/spider/readyz" ]
       interval: 30s
@@ -222,8 +231,28 @@ services:
       retries: 3
       start_period: 10s
     restart: unless-stopped
-    
-  # mc-terrarium — cb-tumblebug 0.12.3+ 통합 대상. cb-tumblebug가 depends_on healthy로 묶음
+
+  # CB-Spider metadata store (PostgreSQL)
+  cb-spider-postgres:
+    image: postgres:16-alpine
+    container_name: cb-spider-postgres
+    networks:
+      - cb-spider-net
+    volumes:
+      - ./container-volume/cb-spider/meta_db/postgres:/var/lib/postgresql/data
+    environment:
+      - POSTGRES_USER=${SPIDER_DB_USER:?Please set SPIDER_DB_USER}
+      - POSTGRES_PASSWORD=${SPIDER_DB_PASSWORD:?Please set SPIDER_DB_PASSWORD}
+      - POSTGRES_DB=${SPIDER_DB_NAME:?Please set SPIDER_DB_NAME}
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  # mc-terrarium: integrated with cb-tumblebug, which waits for it to be healthy
   mc-terrarium:
     image: cloudbaristaorg/mc-terrarium:0.1.4
     container_name: mc-terrarium
@@ -247,7 +276,7 @@ services:
       start_period: 10s
     restart: unless-stopped
 
-  # OpenBao — dev mode (in-memory, 자동 init/unseal). 운영 환경에선 별도 설정
+  # OpenBao: dev mode (in-memory, initialized and unsealed automatically). Configure it separately for production
   openbao:
     image: openbao/openbao:2.5.1
     container_name: openbao
