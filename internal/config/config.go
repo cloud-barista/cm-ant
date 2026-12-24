@@ -21,6 +21,13 @@ type AntConfig struct {
 	Server struct {
 		Port string `yaml:"port"`
 	} `yaml:"server"`
+	API struct {
+		Auth struct {
+			Enabled  bool   `mapstructure:"enabled" yaml:"enabled"`
+			Username string `mapstructure:"username" yaml:"username"`
+			Password string `mapstructure:"password" yaml:"password"`
+		} `mapstructure:"auth" yaml:"auth"`
+	} `mapstructure:"api" yaml:"api"`
 	Spider struct {
 		Host     string `yaml:"host"`
 		Port     string `yaml:"port"`
@@ -129,6 +136,11 @@ func InitConfig() error {
 	viper.SetConfigName("config")
 	viper.SetConfigType("yaml")
 
+	viper.SetDefault("api.auth.enabled", true)
+	_ = viper.BindEnv("api.auth.enabled", "ANT_API_AUTH_ENABLED")
+	_ = viper.BindEnv("api.auth.username", "ANT_API_USERNAME")
+	_ = viper.BindEnv("api.auth.password", "ANT_API_PASSWORD")
+
 	viper.SetEnvPrefix("ant")
 	viper.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	viper.AutomaticEnv()
@@ -145,7 +157,15 @@ func InitConfig() error {
 		return fmt.Errorf("fatal error while unmarshal from config to ant config: %w", err)
 	}
 
-	log.Info().Msgf("Configuration loaded successfully: %+v", cfg)
+	if cfg.API.Auth.Enabled &&
+		(strings.TrimSpace(cfg.API.Auth.Username) == "" || strings.TrimSpace(cfg.API.Auth.Password) == "") {
+		return fmt.Errorf("api auth is enabled but ANT_API_USERNAME or ANT_API_PASSWORD is empty")
+	}
+
+	log.Info().
+		Str("serverPort", cfg.Server.Port).
+		Bool("apiAuthEnabled", cfg.API.Auth.Enabled).
+		Msg("Configuration loaded successfully")
 	AppConfig = cfg
 
 	return nil
