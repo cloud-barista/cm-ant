@@ -1,6 +1,12 @@
 server:
   port: 8880
 
+api:
+  auth:
+    enabled: true
+    username: ""
+    password: ""
+
 spider:
   host: http://localhost
   port: 1024

@@ -2,15 +2,14 @@ package load
 
 import (
 	"bytes"
+	"encoding/xml"
 	"fmt"
-	"html"
 	"io"
 	"net/url"
 	"strings"
 	"text/template"
 
 	"github.com/cloud-barista/cm-ant/internal/utils"
-	"github.com/rs/zerolog/log"
 )
 
 type jmxTemplateData struct {
@@ -118,21 +117,22 @@ func parseTestPlanStructToString(w io.Writer, param RunLoadTestParam, loadGenera
 	var tmpl *template.Template
 
 	jmxTemplateData := jmxTemplateData{
-		TestName:     param.TestName,
-		Duration:     param.Duration,
-		RampUpSteps:  param.RampUpSteps,
-		RampUpTime:   param.RampUpTime,
-		VirtualUsers: param.VirtualUsers,
+		TestName:     xmlEscape(param.TestName),
+		Duration:     xmlEscape(param.Duration),
+		RampUpSteps:  xmlEscape(param.RampUpSteps),
+		RampUpTime:   xmlEscape(param.RampUpTime),
+		VirtualUsers: xmlEscape(param.VirtualUsers),
 		HttpRequests: httpRequests,
 	}
 
 	if agentHost != "" {
-		jmxTemplateData.AgentHost = agentHost
-		jmxTemplateData.AgentPort = "5555"
-		jmxTemplateData.CpuResultPath = fmt.Sprintf("%s/%s_cpu_result.csv", resultPath, param.LoadTestKey)
-		jmxTemplateData.MemoryResultPath = fmt.Sprintf("%s/%s_memory_result.csv", resultPath, param.LoadTestKey)
-		jmxTemplateData.DiskResultPath = fmt.Sprintf("%s/%s_disk_result.csv", resultPath, param.LoadTestKey)
-		jmxTemplateData.NetworkResultPath = fmt.Sprintf("%s/%s_network_result.csv", resultPath, param.LoadTestKey)
+		jmxTemplateData.AgentHost = xmlEscape(agentHost)
+		jmxTemplateData.AgentPort = xmlEscape("5555")
+		jmxTemplateData.CpuResultPath = xmlEscape(fmt.Sprintf("%s/%s_cpu_result.csv", resultPath, param.LoadTestKey))
+		jmxTemplateData.MemoryResultPath = xmlEscape(fmt.Sprintf("%s/%s_memory_result.csv", resultPath, param.LoadTestKey))
+		jmxTemplateData.DiskResultPath = xmlEscape(fmt.Sprintf("%s/%s_disk_result.csv", resultPath, param.LoadTestKey))
+		jmxTemplateData.NetworkResultPath = xmlEscape(fmt.Sprintf("%s/%s_network_result.csv", resultPath, param.LoadTestKey))
+		jmxTemplateData.TcpResultPath = xmlEscape("")
 
 		tmpl, err = template.ParseFiles(utils.JoinRootPathWith("/test_plan/default_perfmon.jmx"))
 	} else {
@@ -154,72 +154,86 @@ func parseTestPlanStructToString(w io.Writer, param RunLoadTestParam, loadGenera
 func httpReqParseToJmx(httpReqs []RunLoadTestHttpParam) (string, error) {
 	var builder strings.Builder
 	for i, req := range httpReqs {
-		method := strings.ToUpper(req.Method)
-		jmxTemplate, ok := jmxHttpSamplerTemplate[method]
-
-		if ok {
-			tmpl, err := template.New(fmt.Sprintf("jmxTemplate-%d-%s", i, method)).Parse(jmxTemplate)
-			if err != nil {
-				return "", err
-			}
-
-			parsedUrl, err := url.Parse(req.Path)
-			if err != nil {
-				return "", err
-			}
-
-			h := strings.TrimSpace(req.Hostname)
-			if h == "" {
-				continue
-			}
-
-			p := strings.TrimSpace(req.Port)
-			if p == "" {
-				continue
-			}
-
-			jmxHttpTemplateData := jmxHttpTemplateData{
-				Method:   method,
-				Protocol: req.Protocol,
-				Hostname: h,
-				Port:     p,
-				Path:     parsedUrl.Path,
-			}
-
-			if strings.ToUpper(method) == "GET" {
-				params := make([]jmxTemplateDataParam, 0)
-				parsedParams := parsedUrl.Query()
-				for key, values := range parsedParams {
-					param := jmxTemplateDataParam{
-						Name:  key,
-						Value: values[0],
-					}
-
-					params = append(params, param)
-				}
-				jmxHttpTemplateData.Params = params
-			} else if method == "POST" {
-				jmxHttpTemplateData.BodyData = ConvertToHTMLEntities(req.BodyData)
-			}
-
-			var buf bytes.Buffer
-			err = tmpl.Execute(&buf, jmxHttpTemplateData)
-			if err != nil {
-				log.Error().Msgf("Error executing template: %s", err)
-			}
-			builder.WriteString(buf.String())
+		method := strings.ToUpper(strings.TrimSpace(req.Method))
+		if method != "GET" && method != "POST" {
+			return "", fmt.Errorf("unsupported HTTP method: %s", req.Method)
 		}
 
+		protocol := strings.ToLower(strings.TrimSpace(req.Protocol))
+		if protocol != "http" && protocol != "https" {
+			return "", fmt.Errorf("unsupported HTTP protocol: %s", req.Protocol)
+		}
+
+		jmxTemplate, ok := jmxHttpSamplerTemplate[method]
+		if !ok {
+			return "", fmt.Errorf("unsupported HTTP method template: %s", method)
+		}
+
+		tmpl, err := template.New(fmt.Sprintf("jmxTemplate-%d-%s", i, method)).Parse(jmxTemplate)
+		if err != nil {
+			return "", err
+		}
+
+		parsedUrl, err := url.Parse(req.Path)
+		if err != nil {
+			return "", err
+		}
+
+		h := strings.TrimSpace(req.Hostname)
+		if h == "" {
+			continue
+		}
+
+		p := strings.TrimSpace(req.Port)
+		if p == "" {
+			continue
+		}
+
+		jmxHttpTemplateData := jmxHttpTemplateData{
+			Method:   xmlEscape(method),
+			Protocol: xmlEscape(protocol),
+			Hostname: xmlEscape(h),
+			Port:     xmlEscape(p),
+			Path:     xmlEscape(parsedUrl.Path),
+		}
+
+		if method == "GET" {
+			params := make([]jmxTemplateDataParam, 0)
+			parsedParams := parsedUrl.Query()
+			for key, values := range parsedParams {
+				val := ""
+				if len(values) > 0 {
+					val = values[0]
+				}
+				params = append(params, jmxTemplateDataParam{
+					Name:  xmlEscape(key),
+					Value: xmlEscape(val),
+				})
+			}
+			jmxHttpTemplateData.Params = params
+		} else if method == "POST" {
+			jmxHttpTemplateData.BodyData = ConvertToHTMLEntities(req.BodyData)
+		}
+
+		var buf bytes.Buffer
+		err = tmpl.Execute(&buf, jmxHttpTemplateData)
+		if err != nil {
+			return "", fmt.Errorf("error executing template: %w", err)
+		}
+		builder.WriteString(buf.String())
 		builder.WriteString("\n")
 	}
-	result := builder.String()
-	return result, nil
+	return builder.String(), nil
 }
 
+// xmlEscape escapes XML special characters for safe interpolation into JMX templates.
+func xmlEscape(s string) string {
+	var buf bytes.Buffer
+	_ = xml.EscapeText(&buf, []byte(s))
+	return buf.String()
+}
+
+// ConvertToHTMLEntities escapes XML entities and converts newlines to JMeter CR entities.
 func ConvertToHTMLEntities(jsonStr string) string {
-	escapedStr := html.EscapeString(jsonStr)
-
-	escapedStr = strings.ReplaceAll(escapedStr, "\n", "&#xd;")
-
-	return escapedStr
+	return strings.ReplaceAll(xmlEscape(jsonStr), "&#xA;", "&#xd;")
 }

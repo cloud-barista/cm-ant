@@ -2,9 +2,13 @@ package app
 
 import (
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/cloud-barista/cm-ant/internal/config"
 	"github.com/cloud-barista/cm-ant/internal/core/common/constant"
@@ -17,6 +21,42 @@ import (
 const (
 	seoul = "37.53/127.02"
 )
+
+var (
+	validTestNameRe    = regexp.MustCompile(`^[A-Za-z0-9._ -]{1,128}$`)
+	validLoadTestKeyRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	validHostnameRe    = regexp.MustCompile(`^[A-Za-z0-9.-]{1,253}$`)
+)
+
+// isValidHostname reports whether host is a valid IP address or hostname.
+func isValidHostname(host string) bool {
+	if host == "" || strings.ContainsAny(host, " \t\r\n<>\"'&;|$") {
+		return false
+	}
+	for _, r := range host {
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
+			return false
+		}
+	}
+	if net.ParseIP(host) != nil {
+		return true
+	}
+	return validHostnameRe.MatchString(host)
+}
+
+// isValidRequestPath reports whether p parses cleanly and excludes XML/control characters.
+func isValidRequestPath(p string) bool {
+	if strings.ContainsAny(p, "<>\"'") {
+		return false
+	}
+	for _, r := range p {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	_, err := url.Parse(p)
+	return err == nil
+}
 
 // getAllLoadGeneratorInstallInfo handler function that retrieves all load generator installation information.
 // @Id GetAllLoadGeneratorInstallInfo
@@ -179,8 +219,16 @@ func (s *AntServer) runLoadTest(c echo.Context) error {
 		return errorResponseJson(http.StatusBadRequest, "invalid load test install location")
 	}
 
-	if strings.TrimSpace(req.TestName) == "" {
+	req.TestName = strings.TrimSpace(req.TestName)
+	if req.TestName == "" {
 		req.TestName = uuid.New().String()
+	} else if !validTestNameRe.MatchString(req.TestName) {
+		return errorResponseJson(http.StatusBadRequest, "load test running info is not correct.; TestName")
+	}
+
+	req.AgentHostname = strings.TrimSpace(req.AgentHostname)
+	if req.AgentHostname != "" && !isValidHostname(req.AgentHostname) {
+		return errorResponseJson(http.StatusBadRequest, "load test running info is not correct.; AgentHostname")
 	}
 
 	// FR-MA2-PERF-007-01: parameter upper bounds are configurable (config.yaml load.limits /
@@ -227,31 +275,44 @@ func (s *AntServer) runLoadTest(c echo.Context) error {
 
 	var https []load.RunLoadTestHttpParam
 	for _, h := range req.HttpReqs {
-		if h.Method == "" {
-			log.Error().Msgf("method for load test is empty. cannot start load test; %s", req.TestName)
+		method := strings.ToUpper(strings.TrimSpace(h.Method))
+		if method != "GET" && method != "POST" {
+			log.Error().Msgf("method for load test is invalid. cannot start load test; %s", req.TestName)
 			return errorResponseJson(http.StatusBadRequest, "load test running info is not correct.; Method")
 		}
 
-		if h.Protocol == "" {
-			h.Protocol = "http"
+		protocol := strings.ToLower(strings.TrimSpace(h.Protocol))
+		if protocol == "" {
+			protocol = "http"
+		} else if protocol != "http" && protocol != "https" {
+			log.Error().Msgf("protocol for load test is invalid. cannot start load test; %s", req.TestName)
+			return errorResponseJson(http.StatusBadRequest, "load test running info is not correct.; Protocol")
 		}
 
-		if h.Hostname == "" {
-			log.Error().Msgf("hostname for load test is empty. cannot start load test; %s", req.TestName)
+		hostname := strings.TrimSpace(h.Hostname)
+		if !isValidHostname(hostname) {
+			log.Error().Msgf("hostname for load test is invalid. cannot start load test; %s", req.TestName)
 			return errorResponseJson(http.StatusBadRequest, "load test running info is not correct.; Hostname")
 		}
 
-		if t, err := strconv.Atoi(h.Port); err != nil || t < 1 || t > 65535 {
+		port := strings.TrimSpace(h.Port)
+		if t, err := strconv.Atoi(port); err != nil || t < 1 || t > 65535 {
 			log.Error().Msgf("port range is not valid. check the range of ports")
 			return errorResponseJson(http.StatusBadRequest, "load test running info is not correct.; Port")
 		}
 
+		reqPath := strings.TrimSpace(h.Path)
+		if !isValidRequestPath(reqPath) {
+			log.Error().Msgf("path for load test is invalid. cannot start load test; %s", req.TestName)
+			return errorResponseJson(http.StatusBadRequest, "load test running info is not correct.; Path")
+		}
+
 		hh := load.RunLoadTestHttpParam{
-			Method:   strings.TrimSpace(h.Method),
-			Protocol: strings.TrimSpace(h.Protocol),
-			Hostname: strings.TrimSpace(h.Hostname),
-			Port:     strings.TrimSpace(h.Port),
-			Path:     strings.TrimSpace(h.Path),
+			Method:   method,
+			Protocol: protocol,
+			Hostname: hostname,
+			Port:     port,
+			Path:     reqPath,
 			BodyData: strings.TrimSpace(h.BodyData),
 		}
 
@@ -312,9 +373,13 @@ func (s *AntServer) stopLoadTest(c echo.Context) error {
 		return errorResponseJson(http.StatusBadRequest, "load test stop info is not correct.")
 	}
 
-	if strings.TrimSpace(req.LoadTestKey) == "" ||
+	req.LoadTestKey = strings.TrimSpace(req.LoadTestKey)
+	if req.LoadTestKey == "" ||
 		(strings.TrimSpace(req.NsId) == "" || strings.TrimSpace(req.InfraId) == "" || strings.TrimSpace(req.NodeId) == "") {
 		return errorResponseJson(http.StatusBadRequest, "load test stop info is not correct.")
+	}
+	if !validLoadTestKeyRe.MatchString(req.LoadTestKey) {
+		return errorResponseJson(http.StatusBadRequest, "load test stop info is not correct.; LoadTestKey")
 	}
 
 	arg := load.StopLoadTestParam{

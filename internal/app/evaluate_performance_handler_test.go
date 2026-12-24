@@ -145,3 +145,101 @@ func TestRunLoadTest_ParamRangeValidation(t *testing.T) {
 		})
 	}
 }
+
+func invokeStopLoadTest(t *testing.T, body string) *echo.HTTPError {
+	t.Helper()
+
+	e := echo.New()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/load/tests/stop", strings.NewReader(body))
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	c := e.NewContext(req, httptest.NewRecorder())
+
+	s := &AntServer{}
+	err := s.stopLoadTest(c)
+	if err == nil {
+		return nil
+	}
+	he, ok := err.(*echo.HTTPError)
+	if !ok {
+		t.Fatalf("expected *echo.HTTPError, got %T: %v", err, err)
+	}
+	return he
+}
+
+func TestRunLoadTest_RejectsXMLInjection(t *testing.T) {
+	const base = `"installLoadGenerator":{"installLocation":"local"},"virtualUsers":"1","duration":"10","rampUpTime":"5","rampUpSteps":"1"`
+
+	cases := []struct {
+		name      string
+		body      string
+		wantMsgIn string
+	}{
+		{
+			name:      "XML injection in testName",
+			body:      `{` + base + `,"testName":"test<SystemSampler/>","httpReqs":[{"method":"GET","protocol":"http","hostname":"127.0.0.1","port":"8080","path":"/"}]}`,
+			wantMsgIn: "TestName",
+		},
+		{
+			name:      "XML injection in agentHostname",
+			body:      `{` + base + `,"agentHostname":"127.0.0.1<SystemSampler/>","httpReqs":[{"method":"GET","protocol":"http","hostname":"127.0.0.1","port":"8080","path":"/"}]}`,
+			wantMsgIn: "AgentHostname",
+		},
+		{
+			name:      "XML injection in path",
+			body:      `{` + base + `,"httpReqs":[{"method":"GET","protocol":"http","hostname":"127.0.0.1","port":"8080","path":"/<SystemSampler/>"}]}`,
+			wantMsgIn: "Path",
+		},
+		{
+			name:      "XML injection in hostname",
+			body:      `{` + base + `,"httpReqs":[{"method":"GET","protocol":"http","hostname":"127.0.0.1<x>","port":"8080","path":"/"}]}`,
+			wantMsgIn: "Hostname",
+		},
+		{
+			name:      "XML injection in protocol",
+			body:      `{` + base + `,"httpReqs":[{"method":"GET","protocol":"http<x>","hostname":"127.0.0.1","port":"8080","path":"/"}]}`,
+			wantMsgIn: "Protocol",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			he := invokeRunLoadTest(t, tc.body)
+			if he == nil {
+				t.Fatalf("expected HTTP 400, got nil")
+			}
+			if he.Code != http.StatusBadRequest {
+				t.Fatalf("expected 400, got %d (msg=%q)", he.Code, httpErrMessage(he))
+			}
+			if msg := httpErrMessage(he); !strings.Contains(msg, tc.wantMsgIn) {
+				t.Fatalf("expected message to contain %q, got %q", tc.wantMsgIn, msg)
+			}
+		})
+	}
+}
+
+func TestStopLoadTest_RejectsInvalidLoadTestKey(t *testing.T) {
+	cases := []struct {
+		name string
+		key  string
+	}{
+		{name: "semicolon injection", key: "abc;id"},
+		{name: "command substitution", key: "abc$(id)"},
+		{name: "pipe injection", key: "abc|cat /etc/passwd"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"loadTestKey":"` + tc.key + `","nsId":"ns","infraId":"mci","nodeId":"vm"}`
+			he := invokeStopLoadTest(t, body)
+			if he == nil {
+				t.Fatalf("expected HTTP 400, got nil")
+			}
+			if he.Code != http.StatusBadRequest {
+				t.Fatalf("expected 400, got %d (msg=%q)", he.Code, httpErrMessage(he))
+			}
+			if msg := httpErrMessage(he); !strings.Contains(msg, "LoadTestKey") {
+				t.Fatalf("expected LoadTestKey error, got %q", msg)
+			}
+		})
+	}
+}

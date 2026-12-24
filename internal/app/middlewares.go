@@ -1,11 +1,13 @@
 package app
 
 import (
+	"crypto/subtle"
 	"net/http"
 	"strings"
 	"time"
 
 	_ "github.com/cloud-barista/cm-ant/api"
+	"github.com/cloud-barista/cm-ant/internal/config"
 
 	"github.com/labstack/echo/v4/middleware"
 
@@ -41,6 +43,22 @@ func setMiddleware(e *echo.Echo) {
 
 		middleware.RateLimiter(middleware.NewRateLimiterMemoryStore(20)),
 	)
+
+	if config.AppConfig.API.Auth.Enabled {
+		e.Use(middleware.BasicAuthWithConfig(middleware.BasicAuthConfig{
+			Skipper: basicAuthSkipper,
+			Validator: func(username, password string, c echo.Context) (bool, error) {
+				userOK := subtle.ConstantTimeCompare([]byte(username), []byte(config.AppConfig.API.Auth.Username)) == 1
+				passOK := subtle.ConstantTimeCompare([]byte(password), []byte(config.AppConfig.API.Auth.Password)) == 1
+				return userOK && passOK, nil
+			},
+		}))
+	}
+}
+
+func basicAuthSkipper(c echo.Context) bool {
+	path := c.Request().URL.Path
+	return path == "/ant/readyz" || strings.HasPrefix(path, "/ant/swagger/")
 }
 
 func Zerologger(skipPatterns [][]string) echo.MiddlewareFunc {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -786,7 +787,13 @@ func belongsToDifferentNode(recordedUid, currentUid string) bool {
 	return recordedUid != currentUid
 }
 
+var validLoadTestKeyRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
 func (l *LoadService) StopLoadTest(param StopLoadTestParam) error {
+	if param.LoadTestKey != "" && !validLoadTestKeyRe.MatchString(param.LoadTestKey) {
+		return fmt.Errorf("invalid load test key: %q", param.LoadTestKey)
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
